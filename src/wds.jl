@@ -8,9 +8,11 @@ https://www.statcan.gc.ca/en/developers/wds/user-guide
 """
 WDS
 
+using Printf
+using Dates
+
 using HTTP
 using JSON
-using Printf
 using OrderedCollections
 
 
@@ -41,11 +43,82 @@ function wds_call(endpoint, data=nothing, method="POST";
     end
 end
 
+#####################################################################################
+
+function parse_object(val, throw=true)
+    if val["status"] == "SUCCESS"
+        return _dict_to_namedtuple(val["object"])
+    end
+    throw && error(val["object"])
+    return nothing
+end
+
+# convert strings in the dicts returned by the API to named tuples and the values to appropriate Julia types
+_dict_to_namedtuple(_init::Function, d::AbstractDict) = (; (Symbol(k) => _init(Val(Symbol(k)), v) for (k, v) in d)...)
+_dict_to_namedtuple(::Function, d) = d
+_dict_to_namedtuple(d) = _dict_to_namedtuple(_init_field, d)
+
+_init_field(::Val, v) = v
+_init_field(::Val, v::AbstractDict) = _dict_to_namedtuple(v)
+_init_field(::Val, v::AbstractArray) = map(_dict_to_namedtuple, v)
+# times
+const stc_date_fmt = Dates.DateFormat("yyyy-mm-dd")
+_init_field(::Val{:releaseTime}, v) = Dates.DateTime(v, stc_datetime_fmt)
+# dates
+const stc_datetime_fmt = Dates.DateFormat("yyyy-mm-ddTHH:MM:SS")
+_init_field(::Val{:cubeStartDate}, v) = Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:cubeEndDate}, v) = Dates.Date(v, stc_date_fmt)
+# integer values
+_init_field(::Val{:archiveStatusCode}, v) = parse(Int, v)
+_init_field(::Val{:productId}, v) = parse(Int, v)
+# lists - keys are integer numbers, but they may be sparse, so we store them in LittleDict rather than Vector.
+_init_field(::Val{:dimension}, vals::AbstractVector) = (
+    LittleDict([val["dimensionPositionId"] for val in vals],
+    [_dict_to_namedtuple(val) for val in vals]))
+_init_field(::Val{:member}, vals::AbstractVector) = (
+    LittleDict([val["memberId"] for val in vals],
+    [_dict_to_namedtuple(val) for val in vals]))
+
+_init_codesets(v::Val, x) = _init_field(v, x)
+for c in (:frequency, :scalar, :uom, :symbol, :status, :survey,
+    :subject, :classificationType, :securityLevel, :terminated, :wdsResponseStatus)
+    c1 = c == :scalar ? :scalarFactorCode :
+         c == :uom ? :memberUomCode :
+         c == :terminated ? :codeId :
+         c == :wdsResponseStatus ? :codeId :
+         Symbol(c, "Code")
+    @eval begin
+        function _init_codesets(::Val{$(QuoteNode(c))}, vals::AbstractVector)
+            nts = [_dict_to_namedtuple(_init_codesets, val) for val in vals]
+            LittleDict([nt[$(QuoteNode(c1))] for nt in nts], nts)
+        end
+    end
+end
+_init_codesets(::Val{:symbolCode}, v) = parse(Int, v)
+_init_codesets(::Val{:statusCode}, v) = parse(Int, v)
+_init_codesets(::Val{:surveyCode}, v) = parse(Int, v)
+_init_codesets(::Val{:subjectCode}, v) = parse(Int, v)
+
+#####################################################################################
+
+
 function getCubeMetadata(productIds...; debug_request=false, kwargs...)
     resp = wds_call("getCubeMetadata", [(; productId) for productId in productIds], "POST"; debug_request, kwargs...)
     debug_request && return resp
     return json_parse_body(resp)
 end
+
+function getCodeSets(; debug_request=false, kwargs...)
+    resp = wds_call("getCodeSets", nothing, "GET"; debug_request, kwargs...)
+    debug_request && return resp
+    val = json_parse_body(resp)
+    obj = val["object"]
+    val["status"] == "SUCCESS" || error(obj)
+    # return obj
+    return LittleDict(Symbol.(keys(obj)),
+        [_init_codesets(Val(Symbol(k)), x) for (k, x) in obj])
+end
+
 
 
 end

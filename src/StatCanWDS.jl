@@ -10,9 +10,9 @@ include("wds.jl")
 """
     global lang = "En" | "Fr"
 
-Determines the language of descriptions
+Determines the language used by descriptions.
 """
-global lang = "En" 
+global lang = "En"
 
 ############################
 
@@ -33,41 +33,15 @@ struct STC_Table
     productId::ProductIdType
     meta::NamedTuple
     function STC_Table(productId)
-        val = WDS.getCubeMetadata(productId)[1]
-        meta = val["object"]
-        val["status"] == "SUCCESS" || error(meta)
-        return new(parse(Int, meta["productId"]), _dict_to_namedtuple(meta))
+        val = WDS.getCubeMetadata(productId)
+        obj = WDS.parse_object(val[1])
+        return new(obj.productId, obj)
     end
 end
 const STC_Cube = STC_Table
 export STC_Cube, STC_Table
 
-Base.show(io::IO, tbl::STC_Table) = (summary(io, tbl); @printf(io, "(%d): %s ", tbl.productId, tbl.meta[Symbol(:cubeTitle, lang)]))
-
-_dict_to_namedtuple(_init::Function, d::AbstractDict) = (; (Symbol(k) => _init(Val(Symbol(k)), v) for (k, v) in d)...)
-_dict_to_namedtuple(::Function, d) = d
-_dict_to_namedtuple(d) = _dict_to_namedtuple(_init_field, d)
-
-_init_field(::Val, v) = v
-_init_field(::Val, v::AbstractDict) = _dict_to_namedtuple(v)  
-_init_field(::Val, v::AbstractArray) = map(_dict_to_namedtuple, v)
-const stc_date_fmt = Dates.DateFormat("yyyy-mm-dd")
-const stc_datetime_fmt = Dates.DateFormat("yyyy-mm-ddTHH:MM:SS")
-_init_field(::Val{:releaseTime}, v) = Dates.DateTime(v, stc_datetime_fmt)
-_init_field(::Val{:cubeStartDate}, v) = Dates.Date(v, stc_date_fmt)
-_init_field(::Val{:cubeEndDate}, v) = Dates.Date(v, stc_date_fmt)
-_init_field(::Val{:archiveStatusCode}, v) = parse(Int, v)
-_init_field(::Val{:productId}, v) = parse(Int, v)
-_init_field(::Val{:dimension}, dims::AbstractArray) = (
-    keys = [dim["dimensionPositionId"] for dim in dims];
-    vals = [_dict_to_namedtuple(dim) for dim in dims];
-    LittleDict(keys, vals)
-)
-_init_field(::Val{:member}, members::AbstractArray) = (
-    keys = [member["memberId"] for member in members];
-    vals = [_dict_to_namedtuple(member) for member in members];
-    LittleDict(keys, vals)
-)
+Base.show(io::IO, tbl::STC_Table) = (summary(io, tbl); print(io, tbl.productId, "(", "): ", tbl.meta[Symbol(:cubeTitle, lang)]))
 
 export gettable, getcube
 gettable(productId) = STC_Table(productId)
@@ -90,7 +64,31 @@ end
 
 ############################
 
+const global _codesets = LittleDict{Symbol,LittleDict}()
+# export getcodeset
+"""
+    getcodeset(which)
 
+Return a dictionary with the codeset named in `which`. 
+Refer to "getCodeSets" in
+the StatCan WDS user guide at
+https://www.statcan.gc.ca/en/developers/wds/user-guide for details.
+
+For example, 
+```
+julia> freq_codes = getcodeset(:frequency)
+julia> freq_codes[1]
+(frequencyCode = 1, frequencyDescEn = "Daily", frequencyDescFr = "Quotidienne")
+```
+
+"""
+function getcodeset(which)
+    global _codesets
+    if isempty(_codesets)
+        merge!(_codesets, WDS.getCodeSets())
+    end
+    return get(_codesets, Symbol(which), nothing)
+end
 
 
 end # module StatCanWDS
