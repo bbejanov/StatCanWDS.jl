@@ -315,6 +315,27 @@ function _getseries_in_batches!(result, iter, batch_size)
 end
 
 
+"""
+    getseries(vector ids; parameters...)
+    getseries(coordinates; parameters...)
+
+Download data for the given coordinates or vector ids. Return a dictionary in
+which the keys are vector numbers and the values are instances of
+[`STC_Series`](@ref)
+
+In the first form the vector ids must be integer numbers (no leading "V") and
+can be given as multiple positional arguments or as a single collection (tuple
+of vector).
+
+In the second form the coordinates must be specified as one or multiple
+instances of [`STC_Coords_List`](@ref).
+
+Possible keyword parameters include `batch_size` and `latestN`. The default
+`batch_size` is 300, which is the maximum allowed by WDS. The default `latestN`
+is set to a large number (`10_000`), with the intention to download all
+available data.
+"""
+function getseries end
 export getseries
 # method for downloading from cube and coordinates
 getseries(cls::STC_Coords_List...; batch_size=300, latestN=10_000) = getseries(cls; batch_size, latestN)
