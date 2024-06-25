@@ -95,31 +95,7 @@ end
 ############################
 
 
-const global _codesets = LittleDict{Symbol,LittleDict}()
-# export getcodeset
-"""
-    getcodeset(which)
-
-Return a dictionary with the codeset named in `which`. 
-Refer to "getCodeSets" in
-the StatCan WDS user guide at
-https://www.statcan.gc.ca/en/developers/wds/user-guide for details.
-
-For example, 
-```
-julia> freq_codes = getcodeset(:frequency)
-julia> freq_codes[1]
-(frequencyCode = 1, frequencyDescEn = "Daily", frequencyDescFr = "Quotidienne")
-```
-
-"""
-function getcodeset(which)
-    global _codesets
-    if isempty(_codesets)
-        merge!(_codesets, WDS.getCodeSets())
-    end
-    return get(_codesets, Symbol(which), nothing)
-end
+import .WDS.getcodeset
 
 
 ############################
@@ -148,6 +124,7 @@ end
 
 ############################
 
+
 """
     struct STC_Coords
         productId
@@ -163,6 +140,9 @@ struct STC_Coords{N}
 end
 export STC_Coords
 
+function STC_Coords(productId::Int, coords::AbstractString)
+    STC_Coords(productId, tuple(filter(!iszero, map(x -> parse(Int, x), split(coords, '.')))...))
+end
 
 function checkmember(dimId, dim, c)
     if !haskey(dim.member, c)
@@ -186,7 +166,7 @@ Base.@propagate_inbounds STC_Coords(cube::STC_Cube, coords::NTuple{N,Int}) where
     STC_Coords{N}(cube.productId, coords)
 end
 
-to_string(c::STC_Coords{N}) where {N} = join(Iterators.flatten((c.coords, Iterators.repeated(0, 10 - N))), '.')
+coords2str(c::STC_Coords{N}) where {N} = join(Iterators.flatten((c.coords, Iterators.repeated(0, 10 - N))), '.')
 
 """
     struct STC_Coords_List
@@ -211,7 +191,7 @@ julia> tbl = getcube(36100580);
 julia> cl = STC_Coords_List(tbl, 1, 2, 0, [1,4,7,11]);
 STC_Coords_List{4}(36100580, [[1], [2], [1, 2], [1, 4, 7, 11]])
 
-julia> map(StatCanWDS.to_string, cl)
+julia> map(StatCanWDS.coords2str, cl)
 8-element Vector{String}:
  "1.2.1.1.0.0.0.0.0.0"
  "1.2.2.1.0.0.0.0.0.0"
@@ -273,6 +253,89 @@ function Base.iterate(cl::STC_Coords_List, (ci, state))
 end
 
 
+############################
+
+export STC_Series
+struct STC_Series
+    stc_coords::Union{Nothing,STC_Coords}
+    vectorId::Union{Nothing,Int}
+    frequencyCode::Union{Nothing,Int}
+    data::LittleDict{Dates.Date,Float64}
+    function STC_Series(data; stc_coords=nothing, vectorId=nothing, frequencyCode=nothing)
+        new(stc_coords, vectorId, frequencyCode, data)
+    end
+end
+
+function Base.:(==)(a::STC_Series, b::STC_Series)
+    !isnothing(a.stc_coords) && !isnothing(b.stc_coords) && a.stc_coords != b.stc_coords && return false
+    !isnothing(a.vectorId) && !isnothing(b.vectorId) && a.vectorId != b.vectorId && return false
+    !isnothing(a.frequencyCode) && !isnothing(b.frequencyCode) && a.frequencyCode != b.frequencyCode && return false
+    return a.data.keys == b.data.keys && a.data.vals == b.data.vals
+end
+
+function STC_Series(val::NamedTuple)
+    vectorId = val.vectorId
+    stc_coords = STC_Coords(val.productId, val.coordinate)
+    dp = val.vectorDataPoint
+    frequencyCode = isempty(dp) ? nothing : dp[1].frequencyCode
+    data = LittleDict(
+        [x.refPer for x in dp], [x.value for x in dp]
+    )
+    return STC_Series(data; stc_coords, vectorId, frequencyCode)
+end
+
+
+_fetch_parse_series!(result, request_data) = _parse_series!(result, _fetch_series(request_data))
+_fetch_series(request_data::AbstractVector{<:NamedTuple{(:productId, :coordinate, :latestN)}}) = WDS.getDataFromCubePidCoordAndLatestNPeriods(request_data)
+_fetch_series(request_data::AbstractVector{<:NamedTuple{(:vectorId, :latestN)}}) = WDS.getDataFromVectorsAndLatestNPeriods(request_data)
+function _parse_series!(result, response_data)
+    foreach(response_data) do res
+        push!(result, Symbol(:V, res.vectorId) => STC_Series(res))
+    end
+    return result
+end
+
+
+function _getseries_in_batches!(result, iter, batch_size)
+    peel = Iterators.peel(iter)
+    isnothing(peel) && return result
+    first, rest = peel
+    request_data = typeof(first)[first]
+    for next in rest
+        push!(request_data, next)
+        if length(request_data) == batch_size
+            _fetch_parse_series!(result, request_data)
+            empty!(request_data)
+        end
+    end
+    if !isempty(request_data)
+        _fetch_parse_series!(result, request_data)
+    end
+    return result
+end
+
+
+export getseries
+# method for downloading from cube and coordinates
+getseries(cls::STC_Coords_List...; batch_size=300, latestN=10_000) = getseries(cls; batch_size, latestN)
+function getseries(cls::Union{AbstractVector{STC_Coords_List},Tuple{Vararg{STC_Coords_List}}}; batch_size=300, latestN=10_000)
+    return _getseries_in_batches!(
+        LittleDict(Symbol[], STC_Series[]),
+        Iterators.map(Iterators.flatten(cls)) do stc_coords
+            (; stc_coords.productId, coordinate=coords2str(stc_coords), latestN)
+        end,
+        batch_size)
+end
+# method for downloading from 
+getseries(vectorIds::Int...; batch_size=300, latestN=10_000) = getseries(vectorIds; batch_size, latestN)
+function getseries(vectorIds::Union{AbstractVector{Int},Tuple{Vararg{Int}}}; batch_size=300, latestN=10_000)
+    return _getseries_in_batches!(
+        LittleDict(Symbol[], STC_Series[]),
+        Iterators.map(vectorIds) do vectorId
+            (; vectorId, latestN)
+        end,
+        batch_size)
+end
 
 
 end # module StatCanWDS

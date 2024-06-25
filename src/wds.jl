@@ -43,7 +43,9 @@ function wds_call(endpoint, data=nothing, method="POST";
     end
 end
 
+
 #####################################################################################
+
 
 function parse_object(val, throw=true)
     if val["status"] == "SUCCESS"
@@ -68,9 +70,13 @@ _init_field(::Val{:releaseTime}, v) = Dates.DateTime(v, stc_datetime_fmt)
 const stc_datetime_fmt = Dates.DateFormat("yyyy-mm-ddTHH:MM:SS")
 _init_field(::Val{:cubeStartDate}, v) = Dates.Date(v, stc_date_fmt)
 _init_field(::Val{:cubeEndDate}, v) = Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:refPer}, v) = Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:refPerRaw}, v) = Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:refPer2}, v) = isempty(v) ? nothing : Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:refPerRaw2}, v) = isempty(v) ? nothing : Dates.Date(v, stc_date_fmt)
 # integer values
 _init_field(::Val{:archiveStatusCode}, v) = parse(Int, v)
-_init_field(::Val{:productId}, v) = parse(Int, v)
+_init_field(::Val{:productId}, v) = v isa Integer ? Int(v) : parse(Int, v)
 # lists - keys are integer numbers, but they may be sparse, so we store them in LittleDict rather than Vector.
 _init_field(::Val{:dimension}, vals::AbstractVector) = (
     LittleDict([val["dimensionPositionId"] for val in vals],
@@ -99,6 +105,7 @@ _init_codesets(::Val{:statusCode}, v) = parse(Int, v)
 _init_codesets(::Val{:surveyCode}, v) = parse(Int, v)
 _init_codesets(::Val{:subjectCode}, v) = parse(Int, v)
 
+
 #####################################################################################
 
 
@@ -107,6 +114,7 @@ function getCubeMetadata(productIds...; debug_request=false, kwargs...)
     debug_request && return resp
     return json_parse_body(resp)
 end
+
 
 function getCodeSets(; debug_request=false, kwargs...)
     resp = wds_call("getCodeSets", nothing, "GET"; debug_request, kwargs...)
@@ -120,5 +128,60 @@ function getCodeSets(; debug_request=false, kwargs...)
 end
 
 
+const global _codesets = LittleDict{Symbol,LittleDict}()
+
+"""
+    getcodeset(which)
+
+Return a dictionary with the codeset named in `which`. 
+Refer to "getCodeSets" in
+the StatCan WDS user guide at
+https://www.statcan.gc.ca/en/developers/wds/user-guide for details.
+
+For example, 
+```
+julia> freq_codes = getcodeset(:frequency)
+julia> freq_codes[1]
+(frequencyCode = 1, frequencyDescEn = "Daily", frequencyDescFr = "Quotidienne")
+```
+
+"""
+function getcodeset(which)
+    global _codesets
+    if isempty(_codesets)
+        merge!(_codesets, getCodeSets())
+    end
+    return get(_codesets, Symbol(which), nothing)
+end
+
+
+#####################################################################################
+
+
+function parse_series(val)
+    if val["status"] == "SUCCESS"
+        return _dict_to_namedtuple(val["object"])
+    end
+    obj = _dict_to_namedtuple(val["object"])
+    msg = "FAILED to download productId=$(obj.productId) coordinate=$(obj.coordinate)"
+    status = obj.responseStatusCode
+    rs = getcodeset(:wdsResponseStatus)[status]
+    reason = @sprintf "%s | %s " rs.codeTextEn rs.codeTextFr
+    @warn msg status reason
+    return nothing
+end
+
+
+for ep in (:getDataFromCubePidCoordAndLatestNPeriods, :getDataFromVectorsAndLatestNPeriods)
+    ep_str = string(ep)
+    @eval begin
+        function $ep(data; debug_request=false, kwargs...)
+            resp = wds_call($ep_str, data, "POST"; debug_request, kwargs...)
+            debug_request && return resp
+            vals = json_parse_body(resp)
+            return filter(!isnothing, map(parse_series, vals))
+        end
+    end
+end
 
 end
