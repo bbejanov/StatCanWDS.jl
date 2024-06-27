@@ -5,6 +5,17 @@ using OrderedCollections
 using Printf
 using Dates
 
+
+export STC_Cube, STC_Table
+export gettable, getcube
+export print_dims
+export memberids
+export STC_Coords
+export STC_Coords_List
+export STC_Series
+export getseries
+
+
 include("wds.jl")
 
 """
@@ -47,7 +58,7 @@ struct STC_Table
     end
 end
 const STC_Cube = STC_Table
-export STC_Cube, STC_Table
+
 
 function Base.show(io::IO, tbl::STC_Table)
     global lang
@@ -64,7 +75,6 @@ Download the meta data with the specified `productId`.
 """
 gettable(productId) = STC_Table(productId)
 const getcube = gettable
-export gettable, getcube
 
 
 ############################
@@ -77,7 +87,6 @@ Print all valid dimensions in the given table. Optionally, if `members=true`,
 also print all members in each dimension.
 """
 function print_dims end
-export print_dims
 print_dims(cube::STC_Cube; members=false, lang=lang) = print_dims(Base.stdout, cube; members, lang)
 function print_dims(io::IO, cube::STC_Cube; members=false, lang=lang)
     for (id, dim) in cube.meta.dimension
@@ -112,7 +121,6 @@ Corner cases: 1) if cube is `nothing`, return an empty list, i.e. `Int[]`; 2) if
 
 """
 function memberids end
-export memberids
 memberids(::Nothing, dimPosId) = Int[]
 _memberids(dim::NamedTuple) = collect(keys(dim.member))
 function memberids(cube::STC_Table, dimPosId::Integer)
@@ -138,7 +146,6 @@ struct STC_Coords{N}
     productId::ProductIdType
     coords::NTuple{N,Int}
 end
-export STC_Coords
 
 function STC_Coords(productId::Int, coords::AbstractString)
     STC_Coords(productId, tuple(filter(!iszero, map(x -> parse(Int, x), split(coords, '.')))...))
@@ -209,7 +216,6 @@ struct STC_Coords_List{N}
     productId::ProductIdType
     coords::Vector{Vector{Int}}
 end
-export STC_Coords_List
 
 function STC_Coords_List(cube::STC_Cube, clists::Union{Int,Vector{Int},NTuple{N,Int} where N}...)
     dims = cube.meta.dimension
@@ -255,7 +261,7 @@ end
 
 ############################
 
-export STC_Series
+
 struct STC_Series
     stc_coords::Union{Nothing,STC_Coords}
     vectorId::Union{Nothing,Int}
@@ -316,8 +322,8 @@ end
 
 
 """
-    getseries(vector ids; parameters...)
-    getseries(coordinates; parameters...)
+    getseries(<vector ids>; <parameters>)
+    getseries(<coordinates>; <parameters>)
 
 Download data for the given coordinates or vector ids. Return a dictionary in
 which the keys are vector numbers and the values are instances of
@@ -336,27 +342,33 @@ is set to a large number (`10_000`), with the intention to download all
 available data.
 """
 function getseries end
-export getseries
+getseries(args...; kwargs...) = getseries!(LittleDict(Symbol[], STC_Series[]), args...; kwargs...)
+
+
 # method for downloading from cube and coordinates
-getseries(cls::STC_Coords_List...; batch_size=300, latestN=10_000) = getseries(cls; batch_size, latestN)
-function getseries(cls::Union{AbstractVector{STC_Coords_List},Tuple{Vararg{STC_Coords_List}}}; batch_size=300, latestN=10_000)
-    return _getseries_in_batches!(
-        LittleDict(Symbol[], STC_Series[]),
+getseries!(container, cls::STC_Coords_List...; batch_size=300, latestN=10_000) = getseries!(container, cls; batch_size, latestN)
+function getseries!(container, cls::Union{AbstractVector{STC_Coords_List},Tuple{Vararg{STC_Coords_List}}}; batch_size=300, latestN=10_000)
+    return _getseries_in_batches!(container,
         Iterators.map(Iterators.flatten(cls)) do stc_coords
             (; stc_coords.productId, coordinate=coords2str(stc_coords), latestN)
         end,
         batch_size)
 end
+
 # method for downloading from 
-getseries(vectorIds::Int...; batch_size=300, latestN=10_000) = getseries(vectorIds; batch_size, latestN)
-function getseries(vectorIds::Union{AbstractVector{Int},Tuple{Vararg{Int}}}; batch_size=300, latestN=10_000)
-    return _getseries_in_batches!(
-        LittleDict(Symbol[], STC_Series[]),
+getseries!(container, vectorIds::Int...; batch_size=300, latestN=10_000) = getseries!(container, vectorIds; batch_size, latestN)
+function getseries!(container, vectorIds::Union{AbstractVector{Int},Tuple{Vararg{Int}}}; batch_size=300, latestN=10_000)
+    return _getseries_in_batches!(container,
         Iterators.map(vectorIds) do vectorId
             (; vectorId, latestN)
         end,
         batch_size)
 end
+
+
+
+############################
+
 
 
 end # module StatCanWDS
