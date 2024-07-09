@@ -7,14 +7,14 @@ using Dates
 
 
 export STC_Cube, STC_Table
-export gettable, getcube
-export print_dims
-export memberids
-export STC_Coords
-export STC_Coords_List
+export STC_Coords, STC_Coords_Iter, STC_Coords_List, STC_Coords_Vec
 export STC_Series
+export gettable, getcube
+export gettablecsv, getcubecsv
+export print_dims, memberids
 export getseries
-
+export getseriesinfo
+export coords2str
 
 include("wds.jl")
 
@@ -63,8 +63,10 @@ const STC_Cube = STC_Table
 function Base.show(io::IO, tbl::STC_Table)
     global lang
     summary(io, tbl)
-    print(io, tbl.productId, "(", "): ", tbl.meta[Symbol(:cubeTitle, lang)])
+    print(io, "(", tbl.productId, "): ", tbl.meta[Symbol(:cubeTitle, lang)])
 end
+
+const _cachedtables = LittleDict(Int[], STC_Table[])
 
 """
     gettable(productId)
@@ -72,9 +74,26 @@ end
 
 
 Download the meta data with the specified `productId`.
+Cf. `getCubeMetadata` in the [WDS User Guide](https://www.statcan.gc.ca/en/developers/wds/user-guide)
 """
-gettable(productId) = STC_Table(productId)
+function gettable end
+gettable(productId::AbstractString) = gettable(parse(Int, productId))
+gettable(productId::Integer) = get!(_cachedtables, productId, STC_Table(productId))
 const getcube = gettable
+
+
+"""
+    gettablecsv(productId)
+    getcubecsv(productId)
+
+Return the URL from which the full table csv file can be downloaded.
+Cf. `getFullTableDownloadCSV` in the [WDS User Guide](https://www.statcan.gc.ca/en/developers/wds/user-guide)
+
+"""
+function gettablecsv end
+gettablecsv(productId; lang=lang) = WDS.getFullTableDownloadCSV(productId, lang)
+gettablecsv(tbl::STC_Table; lang=lang) = WDS.getFullTableDownloadCSV(tbl.productId, lang)
+const getcubecsv = gettablecsv
 
 
 ############################
@@ -173,7 +192,31 @@ Base.@propagate_inbounds STC_Coords(cube::STC_Cube, coords::NTuple{N,Int}) where
     STC_Coords{N}(cube.productId, coords)
 end
 
-coords2str(c::STC_Coords{N}) where {N} = join(Iterators.flatten((c.coords, Iterators.repeated(0, 10 - N))), '.')
+function coords2str(c::STC_Coords{N}, ::Val{true}=Val(true)) where {N}
+    join(Iterators.flatten((c.coords, Iterators.repeated(0, 10 - N))), '.')
+end
+
+function coords2str(c::STC_Coords{N}, ::Val{false}) where {N}
+    join(c.coords, '.')
+end
+
+abstract type STC_Coords_Iter{N} end
+
+Base.convert(::Type{T}, x::Tuple) where {T<:STC_Coords_Iter} = T(x...)
+
+struct STC_Coords_Vec{N} <: STC_Coords_Iter{N}
+    productId::ProductIdType
+    coords::Vector{NTuple{N,Int}}
+end
+
+
+Base.length(cl::STC_Coords_Vec) = length(cl.coords)
+function _yield_coords_vec(x::STC_Coords_Vec{N}, iter) where {N}
+    isnothing(iter) && return iter
+    return STC_Coords{N}(x.productId, iter[1]), iter[2]
+end
+Base.iterate(x::STC_Coords_Vec) = _yield_coords_vec(x, iterate(x.coords))
+Base.iterate(x::STC_Coords_Vec, state) = _yield_coords_vec(x, iterate(x.coords, state))
 
 """
     struct STC_Coords_List
@@ -212,36 +255,63 @@ julia> map(StatCanWDS.coords2str, cl)
 ```
 
 """
-struct STC_Coords_List{N}
+struct STC_Coords_List{N} <: STC_Coords_Iter{N}
     productId::ProductIdType
-    coords::Vector{Vector{Int}}
+    coords::NTuple{N,Vector{Int}}
 end
 
-function STC_Coords_List(cube::STC_Cube, clists::Union{Int,Vector{Int},NTuple{N,Int} where N}...)
-    dims = cube.meta.dimension
-    N = length(dims)
-    if length(clists) != N
-        throw(ArgumentError("Cube has $N dimensions; $(length(clists)) coordinates given."))
-    end
+# Base.convert(::Type{STC_Coords_List}, x::Tuple) = STC_Coords_List(x...)
+
+const CoordSelection = Union{Integer,AbstractVector{<:Integer},NTuple{N,Integer} where N}
+const CoordsList = Union{AbstractVector{<:CoordSelection},NTuple{N,CoordSelection} where N}
+
+@inline STC_Coords_List(productId::AbstractString, args...) = STC_Coords_List(parse(Int, productId), args...)
+STC_Coords_List(productId::ProductIdType, args::CoordSelection...) = STC_Coords_List(productId, args)
+function STC_Coords_List(productId::ProductIdType, args::CoordsList)
+    N = length(args)
     coords = Vector{Vector{Int}}(undef, N)
-    for (i, (dimId, dim), c) in zip(1:N, dims, clists)
+    for (i, c) in enumerate(args)
         if c == 0
-            # 0 means that all members of this dimension are to be downloaded
-            coords[i] = _memberids(dim)
-        elseif c isa Int
-            # an integer means that this specific member is to be downloaded
-            checkmember(dimId, dim, c)
-            coords[i] = Int[c]
+            cube = getcube(productId)
+            coords[i] = _memberids(cube.meta.dimension[i])
+        elseif c isa Integer
+            coords[i] = Int64[c]
         else
-            # a Vector or a Tuple means that the listed members are to be downloaded
-            for cc in c
-                checkmember(dimId, dim, cc)
-            end
-            coords[i] = Int[c...]
+            coords[i] = Int64[c...]
         end
     end
-    return STC_Coords_List{N}(cube.productId, coords)
+    return STC_Coords_List{N}(productId, tuple(coords...))
 end
+
+
+
+# @inline STC_Coords_List(productId::ProductIdType, args...) = STC_Coords_List(gettable(productId), args...)
+# @inline STC_Coords_List(cube::STC_Cube, clists::Union{Int,Vector{Int},NTuple{N,Int} where N}...) = STC_Coords_List(cube, clists)
+# function STC_Coords_List(cube::STC_Cube, clists::NTuple{N, Union{Int,Vector{Int},NTuple{N1,Int} where N1}}) where N
+#     dims = cube.meta.dimension
+#     # N = length(dims)
+#     if length(dims) != N
+#         throw(ArgumentError("Cube has $N dimensions; $(length(clists)) coordinates given."))
+#     end
+#     coords = Vector{Vector{Int}}(undef, N)
+#     for (i, (dimId, dim), c) in zip(1:N, dims, clists)
+#         if c == 0
+#             # 0 means that all members of this dimension are to be downloaded
+#             coords[i] = _memberids(dim)
+#         elseif c isa Int
+#             # an integer means that this specific member is to be downloaded
+#             checkmember(dimId, dim, c)
+#             coords[i] = Int[c]
+#         else
+#             # a Vector or a Tuple means that the listed members are to be downloaded
+#             for cc in c
+#                 checkmember(dimId, dim, cc)
+#             end
+#             coords[i] = Int[c...]
+#         end
+#     end
+#     return STC_Coords_List{N}(cube.productId, coords)
+# end
 
 Base.length(cl::STC_Coords_List) = prod(length, cl.coords)
 
@@ -279,13 +349,18 @@ function Base.:(==)(a::STC_Series, b::STC_Series)
     return a.data.keys == b.data.keys && a.data.vals == b.data.vals
 end
 
+float_value(::Nothing) = NaN
+float_value(::Missing) = NaN
+float_value(x::Number) = Float64(x)
+float_value(x::AbstractString) = (isempty(x) || error("Non-numeric value $x"); NaN)
+
 function STC_Series(val::NamedTuple)
     vectorId = val.vectorId
     stc_coords = STC_Coords(val.productId, val.coordinate)
     dp = val.vectorDataPoint
     frequencyCode = isempty(dp) ? nothing : dp[1].frequencyCode
     data = LittleDict(
-        [x.refPer for x in dp], [x.value for x in dp]
+        [x.refPer for x in dp], [float_value(x.value) for x in dp]
     )
     return STC_Series(data; stc_coords, vectorId, frequencyCode)
 end
@@ -334,7 +409,7 @@ can be given as multiple positional arguments or as a single collection (tuple
 of vector).
 
 In the second form the coordinates must be specified as one or multiple
-instances of [`STC_Coords_List`](@ref).
+instances of [`STC_Coords_List`](@ref) or [`STC_Coords_Vec`](@ref).
 
 Possible keyword parameters include `batch_size` and `latestN`. The default
 `batch_size` is 300, which is the maximum allowed by WDS. The default `latestN`
@@ -346,8 +421,8 @@ getseries(args...; kwargs...) = getseries!(LittleDict(Symbol[], STC_Series[]), a
 
 
 # method for downloading from cube and coordinates
-getseries!(container, cls::STC_Coords_List...; batch_size=300, latestN=10_000) = getseries!(container, cls; batch_size, latestN)
-function getseries!(container, cls::Union{AbstractVector{STC_Coords_List},Tuple{Vararg{STC_Coords_List}}}; batch_size=300, latestN=10_000)
+getseries!(container, cls::STC_Coords_Iter...; batch_size=300, latestN=10_000) = getseries!(container, cls; batch_size, latestN)
+function getseries!(container, cls::Union{AbstractVector{STC_Coords_Iter},Tuple{Vararg{STC_Coords_Iter}}}; batch_size=300, latestN=10_000)
     return _getseries_in_batches!(container,
         Iterators.map(Iterators.flatten(cls)) do stc_coords
             (; stc_coords.productId, coordinate=coords2str(stc_coords), latestN)
@@ -369,6 +444,11 @@ end
 
 ############################
 
+
+# function getseriesinfo(c::STC_Coords)
+
+
+# end
 
 
 end # module StatCanWDS

@@ -47,11 +47,11 @@ end
 #####################################################################################
 
 
-function parse_object(val, throw=true)
+function parse_object(val, throw_err=true)
     if val["status"] == "SUCCESS"
         return _dict_to_namedtuple(val["object"])
     end
-    throw && error(val["object"])
+    throw_err && error(val["object"])
     return nothing
 end
 
@@ -113,6 +113,13 @@ function getCubeMetadata(productIds...; debug_request=false, kwargs...)
     resp = wds_call("getCubeMetadata", [(; productId) for productId in productIds], "POST"; debug_request, kwargs...)
     debug_request && return resp
     return json_parse_body(resp)
+end
+
+
+function getFullTableDownloadCSV(productId, lang; debug_request=false, kwargs...)
+    resp = wds_call("getFullTableDownloadCSV/$productId/$lang", nothing, "GET"; debug_request, kwargs...)
+    debug_request && return resp
+    return parse_object(json_parse_body(resp))
 end
 
 
@@ -184,4 +191,19 @@ for ep in (:getDataFromCubePidCoordAndLatestNPeriods, :getDataFromVectorsAndLate
     end
 end
 
+
+#####################################################################################
+
+
+function getSeriesInfoFromVector(vectorIds...; debug_request=false, kwargs...)
+    resp = wds_call("getSeriesInfoFromVector", [(; vectorId) for vectorId in vectorIds], "POST"; debug_request, kwargs...)
+    debug_request && return resp
+    return json_parse_body(resp)
 end
+
+
+
+
+
+
+end # module WDS

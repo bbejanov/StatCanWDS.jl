@@ -28,7 +28,7 @@ function to_TSeries(vec::NamedTuple)
     ld = date_stc2tse(ldd, fc)
     t = fill(NaN, fd:ld)
     for x in dp
-        t[date_stc2tse(x.refPer, fc)] = x.value
+        t[date_stc2tse(x.refPer, fc)] = StatCanWDS.float_value(x.value)
     end
     return t
 end
