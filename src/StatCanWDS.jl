@@ -66,11 +66,10 @@ function Base.show(io::IO, tbl::STC_Table)
     print(io, "(", tbl.productId, "): ", tbl.meta[Symbol(:cubeTitle, lang)])
 end
 
-const _cachedtables = LittleDict(Int[], STC_Table[])
 
 """
-    gettable(productId)
-    getcube(productId)
+gettable(productId)
+getcube(productId)
 
 
 Download the meta data with the specified `productId`.
@@ -78,15 +77,19 @@ Cf. `getCubeMetadata` in the [WDS User Guide](https://www.statcan.gc.ca/en/devel
 """
 function gettable end
 gettable(productId::AbstractString) = gettable(parse(Int, productId))
+const _cachedtables = LittleDict(Int[], STC_Table[])
 gettable(productId::Integer) = get!(_cachedtables, productId, STC_Table(productId))
 const getcube = gettable
+
+
+############################
 
 
 """
     gettablecsv(productId)
     getcubecsv(productId)
 
-Return the URL from which the full table csv file can be downloaded.
+Return the URL from which the full table csv file can be downloaded.    
 Cf. `getFullTableDownloadCSV` in the [WDS User Guide](https://www.statcan.gc.ca/en/developers/wds/user-guide)
 
 """
@@ -94,6 +97,42 @@ function gettablecsv end
 gettablecsv(productId; lang=lang) = WDS.getFullTableDownloadCSV(productId, lang)
 gettablecsv(tbl::STC_Table; lang=lang) = WDS.getFullTableDownloadCSV(tbl.productId, lang)
 const getcubecsv = gettablecsv
+
+
+############################
+
+"""
+    findtable(pattern...; [lang=lang], [mustmatch=all], [verbose=true])
+
+Search the titles of all tables published by StatCan for the given `pattern` and
+return a `Vector{Int}` containing the matching product ids. 
+
+Multiple patterns can be given as positional arguments or in a `Vector`. Each
+pattern can be a string, character, or a regular expression (the `needle` of
+`occursin`).
+
+If multiple patterns are supplied, then `mustmatch` can be set to `all` or
+`any`.
+"""
+function findtable end
+const findcube = findtable
+export findtable, findcube
+import .WDS.getallcubeslite
+findtable(pattern::Union{AbstractString,AbstractChar,AbstractPattern}...; kwargs...) = findtable([pattern...], kwargs...)
+function findtable(patterns::Vector;
+    lang::AbstractString=lang, mustmatch::Function=all, verbose::Bool=true)
+    allcubes = getallcubeslite()
+    search_field_name = Symbol("cubeTitle" * lang)
+    found_ids = Int[]
+    for cube in allcubes
+        search_field = cube[search_field_name]
+        if mustmatch(pat -> occursin(pat, search_field), patterns)
+            push!(found_ids, cube.productId)
+            verbose && println(cube.productId, ": \"", search_field, "\"")
+        end
+    end
+    return found_ids
+end
 
 
 ############################
@@ -439,7 +478,6 @@ function getseries!(container, vectorIds::Union{AbstractVector{Int},Tuple{Vararg
         end,
         batch_size)
 end
-
 
 
 ############################

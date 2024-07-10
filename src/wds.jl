@@ -66,12 +66,14 @@ _init_field(::Val, v::AbstractArray) = map(_dict_to_namedtuple, v)
 # times
 const stc_date_fmt = Dates.DateFormat("yyyy-mm-dd")
 _init_field(::Val{:releaseTime}, v) = Dates.DateTime(v, stc_datetime_fmt)
+_init_field(::Val{:releaseTime}, ::Nothing) = nothing
 # dates
 const stc_datetime_fmt = Dates.DateFormat("yyyy-mm-ddTHH:MM:SS")
 _init_field(::Val{:cubeStartDate}, v) = Dates.Date(v, stc_date_fmt)
 _init_field(::Val{:cubeEndDate}, v) = Dates.Date(v, stc_date_fmt)
 _init_field(::Val{:refPer}, v) = Dates.Date(v, stc_date_fmt)
 _init_field(::Val{:refPerRaw}, v) = Dates.Date(v, stc_date_fmt)
+_init_field(::Val{:refPerRaw}, ::Nothing) = nothing
 _init_field(::Val{:refPer2}, v) = isempty(v) ? nothing : Dates.Date(v, stc_date_fmt)
 _init_field(::Val{:refPerRaw2}, v) = isempty(v) ? nothing : Dates.Date(v, stc_date_fmt)
 # integer values
@@ -123,6 +125,21 @@ function getFullTableDownloadCSV(productId, lang; debug_request=false, kwargs...
 end
 
 
+function getAllCubesListLite(; debug_request=false, kwargs...)
+    resp = wds_call("getAllCubesListLite", nothing, "GET"; debug_request, kwargs...)
+    debug_request && return resp
+    return _dict_to_namedtuple.(json_parse_body(resp))
+end
+
+const global _allcubeslite = NamedTuple[]
+function getallcubeslite()
+    global _allcubeslite
+    if isempty(_allcubeslite)
+        append!(_allcubeslite, getAllCubesListLite())
+    end
+    return _allcubeslite
+end
+
 function getCodeSets(; debug_request=false, kwargs...)
     resp = wds_call("getCodeSets", nothing, "GET"; debug_request, kwargs...)
     debug_request && return resp
@@ -133,7 +150,6 @@ function getCodeSets(; debug_request=false, kwargs...)
     return LittleDict(Symbol.(keys(obj)),
         [_init_codesets(Val(Symbol(k)), x) for (k, x) in obj])
 end
-
 
 const global _codesets = LittleDict{Symbol,LittleDict}()
 
