@@ -78,8 +78,23 @@ Cf. `getCubeMetadata` in the [WDS User Guide](https://www.statcan.gc.ca/en/devel
 function gettable end
 gettable(productId::AbstractString) = gettable(parse(Int, productId))
 const _cachedtables = LittleDict(Int[], STC_Table[])
-gettable(productId::Integer) = get!(_cachedtables, productId, STC_Table(productId))
+function gettable(productId::Integer)
+    ret = get(_cachedtables, productId, nothing)
+    if isnothing(ret)
+        _cachedtables[productId] = ret = STC_Table(productId)
+    end
+    return ret
+end
 const getcube = gettable
+
+
+############################
+
+import .WDS.getallcubeslite
+export gettablelite, getcubelite, getallcubeslite
+gettablelite(productId::AbstractString) = gettablelite(parse(Int, productId))
+gettablelite(productId::Integer) = getallcubeslite()[productId]
+const getcubelite = gettablelite
 
 
 ############################
@@ -117,14 +132,13 @@ If multiple patterns are supplied, then `mustmatch` can be set to `all` or
 function findtable end
 const findcube = findtable
 export findtable, findcube
-import .WDS.getallcubeslite
-findtable(pattern::Union{AbstractString,AbstractChar,AbstractPattern}...; kwargs...) = findtable([pattern...], kwargs...)
+findtable(pattern::Union{AbstractString,AbstractChar,AbstractPattern}...; kwargs...) = findtable([pattern...]; kwargs...)
 function findtable(patterns::Vector;
     lang::AbstractString=lang, mustmatch::Function=all, verbose::Bool=true)
     allcubes = getallcubeslite()
     search_field_name = Symbol("cubeTitle" * lang)
     found_ids = Int[]
-    for cube in allcubes
+    for cube in values(allcubes)
         search_field = cube[search_field_name]
         if mustmatch(pat -> occursin(pat, search_field), patterns)
             push!(found_ids, cube.productId)
@@ -161,8 +175,31 @@ end
 
 ############################
 
+export findmember
+findmember(cube::Integer, args...; kwargs...) = findmember(getcube(cube), args...; kwargs...)
+findmember(cube::STC_Table, dimPos::Integer, args...; kwargs...) = findmember(cube.meta.dimension[dimPos].member, args...; kwargs...)
+findmember(members::LittleDict{Int, <:NamedTuple}, args...; kwargs...) = findmember(members.vals, args...; kwargs...)
+findmember(members::Vector{<:NamedTuple}, pattern::Union{AbstractString,AbstractChar,AbstractPattern}...; kwargs...) = findmember(members, [pattern...]; kwargs...)
+function findmember(members::Vector{<:NamedTuple}, patterns::Vector;
+    lang::AbstractString=lang, mustmatch::Function=all, verbose::Bool=true)
+    search_field_name = Symbol("memberName" * lang)
+    found_ids = Int[]
+    for member in members
+        search_field = member[search_field_name]
+        if mustmatch(pat -> occursin(pat, search_field), patterns)
+            push!(found_ids, member.memberId)
+            verbose && println(member.memberId, ": \"", search_field, "\"")
+        end
+    end
+    return found_ids
+end
+
+
+############################
+
 
 import .WDS.getcodeset
+export getcodeset
 
 
 ############################
@@ -483,10 +520,13 @@ end
 ############################
 
 
-# function getseriesinfo(c::STC_Coords)
+function getseriesinfo(vectorId::Int)
+    WDS.getSeriesInfoFromVector(vectorId)[1]
+end
 
-
-# end
+function getseriesinfo(coords::STC_Coords)
+    WDS.getSeriesInfoFromCubePidCoord((; coords.productId, coordinate=coords2str(coords)))[1]
+end
 
 
 end # module StatCanWDS

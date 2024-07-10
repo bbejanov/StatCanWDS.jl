@@ -131,11 +131,13 @@ function getAllCubesListLite(; debug_request=false, kwargs...)
     return _dict_to_namedtuple.(json_parse_body(resp))
 end
 
-const global _allcubeslite = NamedTuple[]
+const global _allcubeslite = LittleDict(Int[], NamedTuple[])
 function getallcubeslite()
     global _allcubeslite
     if isempty(_allcubeslite)
-        append!(_allcubeslite, getAllCubesListLite())
+        for cl in  getAllCubesListLite()
+            _allcubeslite[cl.productId] = cl
+        end
     end
     return _allcubeslite
 end
@@ -214,12 +216,14 @@ end
 function getSeriesInfoFromVector(vectorIds...; debug_request=false, kwargs...)
     resp = wds_call("getSeriesInfoFromVector", [(; vectorId) for vectorId in vectorIds], "POST"; debug_request, kwargs...)
     debug_request && return resp
-    return json_parse_body(resp)
+    return parse_object.(json_parse_body(resp))
 end
 
-
-
-
+function getSeriesInfoFromCubePidCoord(coords::NamedTuple{(:productId, :coordinate)}...; debug_request=false, kwargs...)
+    resp = wds_call("getSeriesInfoFromCubePidCoord", [coords...], "POST"; debug_request, kwargs...)
+    debug_request && return resp
+    return parse_object.(json_parse_body(resp))
+end
 
 
 end # module WDS
